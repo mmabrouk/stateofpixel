@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   filterStories,
   isCapturedByChromatic,
@@ -11,6 +11,7 @@ import {
   storybookCommand,
   storySnapshotName,
   storyUrl,
+  waitForResources,
 } from "./storybook";
 
 const stories: Story[] = [
@@ -190,4 +191,32 @@ it("refuses --shard auto, which cannot split stories", async () => {
       delay: 0,
     } as Parameters<typeof storybookCommand>[1]),
   ).rejects.toThrow(/--shard i\/n/);
+});
+
+it("spends one settle budget across the network and image waits", async () => {
+  vi.useFakeTimers();
+  try {
+    let networkTimeout = 0;
+    const scripts: string[] = [];
+    const page = {
+      waitForLoadState: vi.fn(
+        async (_state: string, options?: { timeout?: number }) => {
+          networkTimeout = options?.timeout ?? 0;
+          // A request that never finishes burns the whole timeout.
+          await vi.advanceTimersByTimeAsync(networkTimeout);
+          throw new Error("Timeout");
+        },
+      ),
+      evaluate: vi.fn(async (script: string) => {
+        scripts.push(script);
+      }),
+    };
+    await waitForResources(page as never);
+    expect(networkTimeout).toBe(10_000);
+    // Nothing is left for the later waits, so they get the 1 ms floor.
+    expect(scripts[0]).toContain("(500, 1)");
+    expect(scripts[1]).toContain("__stateofpixelTimeout(1)");
+  } finally {
+    vi.useRealTimers();
+  }
 });

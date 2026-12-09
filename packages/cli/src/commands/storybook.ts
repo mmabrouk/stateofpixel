@@ -631,16 +631,24 @@ async function waitForRender(page: Page): Promise<void> {
     .catch(() => undefined);
 }
 
-async function waitForResources(page: Page): Promise<void> {
+// The three waits share one SETTLE_TIMEOUT_MS budget. Each used to get its own
+// full timeout, so a story with a request that never finishes (a poll, a hung
+// mock) waited 20 s or more for a screenshot that is identical after 10 s.
+export async function waitForResources(
+  page: Pick<Page, "waitForLoadState" | "evaluate">,
+): Promise<void> {
+  const deadline = performance.now() + SETTLE_TIMEOUT_MS;
+  // A timeout of 0 means "no timeout" to Playwright, so never go below 1.
+  const remaining = () => Math.max(1, Math.ceil(deadline - performance.now()));
   await page
-    .waitForLoadState("networkidle", { timeout: SETTLE_TIMEOUT_MS })
+    .waitForLoadState("networkidle", { timeout: remaining() })
     .catch(() => undefined);
   await page.evaluate(
-    `globalThis.__stateofpixelRequestsSettled?.(${QUIET_REQUESTS_MS}, ${SETTLE_TIMEOUT_MS})`,
+    `globalThis.__stateofpixelRequestsSettled?.(${QUIET_REQUESTS_MS}, ${remaining()})`,
   );
   await page.evaluate(`Promise.race([
     Promise.all(Array.from(document.images, (image) => image.decode().catch(() => undefined))),
-    globalThis.__stateofpixelTimeout(${SETTLE_TIMEOUT_MS}),
+    globalThis.__stateofpixelTimeout(${remaining()}),
   ])`);
 }
 
